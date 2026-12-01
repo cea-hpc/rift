@@ -506,11 +506,14 @@ class VM:
         Value for no_proxy inside the guest (libcurl / dnf).
 
         Always include the QEMU user-net host so requests to the host-side Rift
-        repository proxy are not sent through http_proxy.
+        repository proxy are not sent through http_proxy. Always include
+        localhost addresses so that local services are not reached through
+        http_proxy.
         """
+        always = f"localhost,127.0.0.1,{self.QEMU_USERNET_HOST}"
         if not self.no_proxy:
-            return self.QEMU_USERNET_HOST
-        return f"{self.no_proxy},{self.QEMU_USERNET_HOST}"
+            return always
+        return f"{self.no_proxy},{always}"
 
     def _download(self, force: bool):
         """
@@ -684,6 +687,26 @@ class VM:
         # Construct the command to write fstab entries
         fstab_cmd = joinl([f'echo "{line}" >> /etc/fstab' for line in fstab])
 
+        # Setup proxy environment in root shell when a proxy is defined in
+        # configuration. A marked block keeps the operation idempotent.
+        if self.proxy:
+            proxy_bashrc = joinl(
+                [
+                    "#RIFT-PROXY-BEGIN",
+                    f"export https_proxy={shlex.quote(self.proxy)}",
+                    f"export http_proxy={shlex.quote(self.proxy)}",
+                    f"export ftp_proxy={shlex.quote(self.proxy)}",
+                    f"export no_proxy={shlex.quote(self._guest_no_proxy())}",
+                    "#RIFT-PROXY-END",
+                ]
+            )
+            proxy_setup = (
+                "sed -i '/^#RIFT-PROXY-BEGIN$/,/^#RIFT-PROXY-END$/d' /root/.bashrc; "
+                f"printf '%s\\n' {shlex.quote(proxy_bashrc)} >> /root/.bashrc"
+            )
+        else:
+            proxy_setup = ""
+
         cmd = textwrap.dedent(f"""
             # Static host resolution
             echo '{self.address} {self.NAME}'  >> /etc/hosts
@@ -699,6 +722,8 @@ class VM:
             # Uses repos from the Rift configuration
             /bin/rm -f /etc/yum.repos.d/*.repo
             echo "{joinl(repos)}" > /etc/yum.repos.d/rift.repo
+
+            {proxy_setup}
 
             export no_proxy={shlex.quote(self._guest_no_proxy())}
 

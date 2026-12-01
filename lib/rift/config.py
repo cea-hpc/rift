@@ -124,8 +124,8 @@ class Config:
         "modules_file": {
             "default": _DEFAULT_MODULES_FILE,
         },
-        "proxy": {},
-        "no_proxy": {},
+        "proxy": {"env": ["https_proxy", "http_proxy"]},
+        "no_proxy": {"env": ["no_proxy"]},
         "packages_dir": {
             "default": _DEFAULT_PKG_DIR,
         },
@@ -473,6 +473,9 @@ class Config:
             value = self.options[option]
         elif option in self.SYNTAX:
             value = Config._syntax_default(self.SYNTAX, option, default)
+            # Fallback to environment variables if defined in option syntax
+            if value is None and "env" in self.SYNTAX[option]:
+                value = Config._syntax_env_default(self.SYNTAX[option]["env"])
         else:
             value = default
 
@@ -498,6 +501,17 @@ class Config:
         ):
             return Config._extract_default_dict_syntax(syntax[option]["syntax"])
         return syntax[option].get("default", default)
+
+    @staticmethod
+    def _syntax_env_default(variables):
+        """
+        Return the value of the first defined environment variable from the
+        list in argument, None when none of them is defined.
+        """
+        for variable in variables:
+            if os.environ.get(variable):
+                return os.environ.get(variable)
+        return None
 
     @staticmethod
     def _extract_default_dict_syntax(syntax):
