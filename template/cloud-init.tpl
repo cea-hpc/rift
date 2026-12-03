@@ -56,9 +56,3 @@ write_files:
         if [ -f /etc/bashrc ]; then
                 . /etc/bashrc
         fi
-{%- if proxy is not none %}
-        export https_proxy="{{ proxy }}"
-        export http_proxy="{{ proxy }}"
-        export ftp_proxy="{{ proxy }}"
-{%- endif %}
-        export no_proxy="{{ no_proxy }}"
