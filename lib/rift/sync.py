@@ -269,11 +269,6 @@ class RepoSyncDnf(RepoSyncBase):
             cmd.append(
                 f"--setopt={self.REPO_ID}.excludepkgs={','.join(self.patterns.exclude)}"
             )
-        # no_proxy is a global dnf.conf option, so it must be passed on the
-        # command line. proxy is a per-repo option and is set in the .repo file.
-        no_proxy = self.config.get("no_proxy")
-        if no_proxy:
-            cmd.append(f"--setopt=no_proxy={no_proxy}")
         cmd.extend(
             [
                 "--nogpgcheck",
