@@ -2,6 +2,7 @@
 # Copyright (C) 2026 CEA
 #
 
+import errno
 import hashlib
 import os
 import shutil
@@ -13,12 +14,22 @@ from rift.annex.git_lfs import GitLFSAnnex
 from rift.config import Config
 from rift.run import run_command
 
-from ..test_utils import RiftTestCase
+from ..test_utils import RiftTestCase, make_temp_filename
 
 
 def _run(*args):
     """Run a command and fail the test if it does not succeed."""
     res = run_command(list(args), live_output=False, capture_output=True)
+    if res.returncode != 0:
+        raise AssertionError(
+            f"command failed: {' '.join(args)}\n{(res.err or '').strip()}"
+        )
+    return res
+
+
+def _run_env(env, *args):
+    """Run a command with a specific environment."""
+    res = run_command(list(args), live_output=False, capture_output=True, env=env)
     if res.returncode != 0:
         raise AssertionError(
             f"command failed: {' '.join(args)}\n{(res.err or '').strip()}"
@@ -149,3 +160,78 @@ class GitLFSAnnexTest(RiftTestCase):
 
         with open(self.source, "rb") as fh:
             self.assertEqual(self.content, fh.read())
+
+    def test_get(self):
+        """Test get method"""
+
+        self.annex.push(self.source)
+
+        dest = make_temp_filename()
+        self.annex.get(self.source_oid, dest)
+        with open(dest, "rb") as fh:
+            self.assertEqual(self.content, fh.read())
+        os.remove(dest)
+
+    def test_get_from_fresh_client(self):
+        """A fresh clone of the project fetches objects like the CI"""
+
+        self.annex.push(self.source)
+        self._user_commit_and_push()
+
+        # The CI clones the project without downloading the objects
+        clone = os.path.join(self.tmpdir, "clone")
+        env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
+        _run_env(env, "git", "clone", "-q", self.origin, clone)
+
+        # The source file of the clone is a pointer, restored on demand
+        cloned_source = os.path.join(clone, self.source_relpath)
+        self.assertTrue(is_pointer(cloned_source))
+        os.chdir(clone)
+
+        config = Config()
+        config.set("set_annex", {"type": "git_lfs"})
+        annex = Annex(config)
+
+        dest = make_temp_filename()
+        annex.get(self.source_oid, dest)
+        with open(dest, "rb") as fh:
+            self.assertEqual(self.content, fh.read())
+        os.remove(dest)
+        os.chdir(self.project)
+
+    def test_get_missing_object(self):
+        """Getting an object absent from the annex exits with ENOENT"""
+
+        dest = make_temp_filename()
+        try:
+            with self.assertRaises(SystemExit) as ctx:
+                self.annex.get("0" * 64, dest)
+            self.assertEqual(errno.ENOENT, ctx.exception.code)
+        finally:
+            os.remove(dest)
+
+    def test_get_with_restore_cache(self):
+        """Objects are restored once from the annex then read from the cache"""
+
+        self.annex.push(self.source)
+
+        self.config.set("annex_restore_cache", os.path.join(self.tmpdir, "cache"))
+        annex = Annex(self.config)
+
+        # The first get fetches the object and fills the restore cache
+        dest = make_temp_filename()
+        annex.get(self.source_oid, dest)
+        cached = os.path.join(self.tmpdir, "cache", self.source_oid)
+        self.assertTrue(os.path.isfile(cached))
+        with open(cached, "rb") as fh:
+            self.assertEqual(self.content, fh.read())
+        os.remove(dest)
+
+        # The object is gone from the local store, so the next get can
+        # only succeed through the restore cache
+        os.unlink(self._store_object(self.source_oid))
+        dest = make_temp_filename()
+        annex.get(self.source_oid, dest)
+        with open(dest, "rb") as fh:
+            self.assertEqual(self.content, fh.read())
+        os.remove(dest)
