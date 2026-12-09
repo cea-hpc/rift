@@ -6,6 +6,7 @@ import errno
 import hashlib
 import os
 import shutil
+import tarfile
 import tempfile
 import time
 
@@ -261,3 +262,31 @@ class GitLFSAnnexTest(RiftTestCase):
         self.assertEqual(len(self.content), size)
         self.assertTrue(before <= insertion_time <= after)
         self.assertEqual([self.source_relpath], names)
+
+    def test_backup(self):
+        """Test backup method"""
+
+        self.annex.push(self.source)
+        self._user_commit_and_push()
+
+        # Another annexed source, not part of the backup
+        other_content = os.urandom(2048)
+        other = os.path.join(self.project, "pkg", "other.tar.gz")
+        with open(other, "wb") as fh:
+            fh.write(other_content)
+        self.annex.push(other)
+
+        # self.source now holds a pointer file to the annexed content
+        output = make_temp_filename()
+        try:
+            result = self.annex.set_annex.backup([self.source], output)
+            self.assertEqual(output, result)
+
+            with tarfile.open(output) as backup:
+                names = backup.getnames()
+                self.assertIn(self.source_relpath, names)
+                self.assertNotIn("pkg/other.tar.gz", names)
+                extracted = backup.extractfile(self.source_relpath)
+                self.assertEqual(self.content, extracted.read())
+        finally:
+            os.remove(output)

@@ -42,11 +42,16 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 from rift import RiftError
 from rift.annex.generic_annex import GenericAnnex
-from rift.annex.utils import _LFS_POINTER_VERSION, parse_lfs_pointer
+from rift.annex.utils import (
+    _LFS_POINTER_VERSION,
+    parse_lfs_pointer,
+    print_annex_tar_progress,
+)
 from rift.run import run_command
 
 # The smudge filter must run without this variable set, to actually
@@ -380,7 +385,39 @@ class GitLFSAnnex(GenericAnnex):
 
     def backup(self, filelist, output_file):
         """
-        Create a full backup of the given filelist to output_file
+        Create a full backup of the given filelist to output_file, with
+        the content of each source file archived under its path in the
+        project repository.
         """
-        logging.error("Backup not implemented for git_lfs annex")
-        sys.exit(errno.ENOTSUP)
+        toplevel = self._get_toplevel()
+
+        # Manage progression
+        total_packages = len(filelist)
+        pkg_nb = 0
+
+        # Fetch the objects next to the archive being built: they can be
+        # large and the system temporary directory may have no room for
+        # them
+        output_dir = os.path.dirname(os.path.abspath(output_file))
+        with tempfile.TemporaryDirectory(dir=output_dir) as tmp_dir:
+            with tarfile.open(output_file, "w:gz") as tar:
+                for _file in filelist:
+                    with open(_file, encoding="utf-8") as fh:
+                        pointer = fh.read()
+
+                    if parse_lfs_pointer(pointer) is None:
+                        raise RiftError(f"not an LFS pointer: {_file}")
+
+                    arcname = os.path.relpath(os.path.abspath(_file), toplevel)
+                    annex_file = os.path.join(tmp_dir, os.path.basename(_file))
+                    if not self._fetch_pointer(pointer, annex_file):
+                        raise RiftError(
+                            f"failed to fetch {arcname} from git_lfs annex"
+                        )
+
+                    tar.add(annex_file, arcname=arcname)
+
+                    print_annex_tar_progress(pkg_nb, total_packages)
+                    pkg_nb += 1
+
+        return output_file
