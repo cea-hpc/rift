@@ -39,12 +39,14 @@ module or library is available that is both maintained and complete.
 import errno
 import logging
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 
 from rift import RiftError
 from rift.annex.generic_annex import GenericAnnex
-from rift.annex.utils import parse_lfs_pointer
+from rift.annex.utils import _LFS_POINTER_VERSION, parse_lfs_pointer
 from rift.run import run_command
 
 # The smudge filter must run without this variable set, to actually
@@ -77,6 +79,7 @@ class GitLFSAnnex(GenericAnnex):
             )
 
         self._toplevel = None
+        self._objectsdir = None
         self._lfs_ready = False
 
     def _get_toplevel(self):
@@ -146,10 +149,134 @@ class GitLFSAnnex(GenericAnnex):
         """Add the given repository file to the LFS-tracked ones."""
         self._run_git(["lfs", "track", f"/{relpath}"])
 
+    def _get_objectsdir(self):
+        """Return the local LFS store of the project repository."""
+        if self._objectsdir is None:
+            res = self._run_git(["rev-parse", "--git-dir"])
+            gitdir = res.out.strip()
+            if not os.path.isabs(gitdir):
+                gitdir = os.path.join(self._get_toplevel(), gitdir)
+            self._objectsdir = os.path.join(gitdir, "lfs", "objects")
+
+        return self._objectsdir
+
+    def _index_pointer(self, relpath):
+        """
+        Return the LFS pointer staged for the given repository file, or
+        None when the file is not in the Git index.
+        """
+        res = self._run_git(["show", f":{relpath}"], check=False)
+        if res.returncode != 0:
+            return None
+
+        return res.out
+
+    def _find_pointer(self, oid):
+        """
+        Return an LFS pointer referencing the given object, or None when
+        the project holds no such object.
+
+        The pointer is read from the Git index of the project for the
+        committed and staged files, and rebuilt from the local LFS store
+        for the objects just pushed and not committed yet.
+        """
+        res = self._run_git(["lfs", "ls-files", "-l"], check=False)
+        if res.returncode == 0:
+            for line in res.out.splitlines():
+                # Lines read "<oid> <marker> <path>"
+                parts = line.split(None, 2)
+                if len(parts) == 3 and parts[0] == oid:
+                    pointer = self._index_pointer(parts[2])
+                    if pointer is not None:
+                        return pointer
+
+        objectpath = os.path.join(self._get_objectsdir(), oid[:2], oid[2:4], oid)
+        if os.path.isfile(objectpath):
+            return (
+                f"{_LFS_POINTER_VERSION}\n"
+                f"oid sha256:{oid}\n"
+                f"size {os.path.getsize(objectpath)}\n"
+            )
+
+        return None
+
+    def _fetch_pointer(self, pointer, destpath):
+        """
+        Run the smudge filter on the given LFS pointer and write the
+        object content at destpath. Return True on success, or False
+        when the object cannot be fetched.
+        """
+        # The smudge filter must run for real: it is the one in charge of
+        # downloading the object from the project LFS storage
+        env = os.environ.copy()
+        env.pop(_SKIP_SMUDGE_ENV, None)
+
+        # Write the object content next to its final destination, so that
+        # an existing destination is only replaced once the content has
+        # been fetched.
+        destpath = os.path.abspath(destpath)
+        tmp_dir = tempfile.mkdtemp(prefix=".rift-lfs-", dir=os.path.dirname(destpath))
+        pointer_file = os.path.join(tmp_dir, "pointer")
+        content_file = os.path.join(tmp_dir, "content")
+        pointer_bytes = pointer.encode("utf-8")
+        with open(pointer_file, "wb") as fh:
+            fh.write(pointer_bytes)
+
+        try:
+            # git lfs smudge reads a pointer file on its standard input
+            # and writes the object content on its standard output. It
+            # runs through subprocess because the shared command helper
+            # only handles text outputs, while the object content is
+            # binary.
+            with open(pointer_file, "rb") as pin, open(content_file, "wb") as pout:
+                proc = subprocess.run(
+                    ["git", "lfs", "smudge", os.path.basename(destpath)],
+                    cwd=self._get_toplevel(),
+                    env=env,
+                    stdin=pin,
+                    stdout=pout,
+                    stderr=subprocess.PIPE,
+                    universal_newlines=True,
+                    check=False,
+                )
+
+            # On download failure, git lfs smudge falls back to writing
+            # the pointer file itself, with a successful exit code: make
+            # sure not to hand out a pointer as annex content.
+            with open(content_file, "rb") as fh:
+                fallback = fh.read(len(pointer_bytes))
+            if proc.returncode != 0 or (
+                fallback == pointer_bytes
+                and os.path.getsize(content_file) == len(pointer_bytes)
+            ):
+                logging.error(
+                    "failed to fetch LFS object for %s: %s",
+                    os.path.basename(destpath),
+                    (proc.stderr or "").strip(),
+                )
+                return False
+
+            shutil.move(content_file, destpath)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        return True
+
     def get(self, identifier, destpath):
-        """Get a file identified by identifier and copy it at destpath."""
-        logging.error("Get not implemented for git_lfs annex")
-        sys.exit(errno.ENOTSUP)
+        """
+        Get a file identified by identifier and copy it at destpath.
+
+        The identifier is the oid of the LFS object, or the content of
+        its pointer file.
+        """
+        pointer = identifier
+        if parse_lfs_pointer(identifier) is None:
+            pointer = self._find_pointer(identifier)
+            if pointer is None:
+                logging.info("object not found in git_lfs annex: %s", identifier)
+                return False
+
+        return self._fetch_pointer(pointer, destpath)
 
     def delete(self, identifier):
         """Remove a file from annex, whose ID is `identifier'"""

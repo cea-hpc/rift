@@ -138,3 +138,14 @@ class GitLFSAnnexTest(RiftTestCase):
         self.assertTrue(os.path.isfile(self._origin_object(self.source_oid)))
         with open(self._origin_object(self.source_oid), "rb") as fh:
             self.assertEqual(self.content, fh.read())
+
+    def test_restore(self):
+        """Restore the content of a file previously pushed to the annex"""
+
+        self.annex.push(self.source)
+        self.assertTrue(is_pointer(self.source))
+
+        self.annex.get_by_path(self.source, self.source)
+
+        with open(self.source, "rb") as fh:
+            self.assertEqual(self.content, fh.read())
