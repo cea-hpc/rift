@@ -279,8 +279,19 @@ class GitLFSAnnex(GenericAnnex):
         return self._fetch_pointer(pointer, destpath)
 
     def delete(self, identifier):
-        """Remove a file from annex, whose ID is `identifier'"""
-        logging.error("Delete not implemented for git_lfs annex")
+        """
+        Remove a file from annex, whose ID is `identifier'
+
+        Deleting an object is not supported: Git LFS provides no removal
+        of objects from a remote storage, and the pointer files
+        referencing them belong to the commits of the user's project.
+        Removing a source means deleting its pointer file and committing
+        the change, which stays the user's job.
+        """
+        logging.error(
+            "Delete not supported for git_lfs annex: a simple rm of the "
+            "pointer file and a git push works instead"
+        )
         sys.exit(errno.ENOTSUP)
 
     def list(self):

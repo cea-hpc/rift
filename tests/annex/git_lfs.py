@@ -235,3 +235,10 @@ class GitLFSAnnexTest(RiftTestCase):
         with open(dest, "rb") as fh:
             self.assertEqual(self.content, fh.read())
         os.remove(dest)
+
+    def test_delete(self):
+        """Delete is not supported and reports it"""
+
+        with self.assertRaises(SystemExit) as ctx:
+            self.annex.delete(self.source_oid)
+        self.assertEqual(errno.ENOTSUP, ctx.exception.code)
