@@ -296,11 +296,45 @@ class GitLFSAnnex(GenericAnnex):
 
     def list(self):
         """
-        Iterate over annex entries, returning for them: name, size and
-        insertion time.
+        Iterate over the LFS files of the project repository, returning
+        for them: name, size and insertion time.
         """
-        logging.error("List not implemented for git_lfs annex")
-        sys.exit(errno.ENOTSUP)
+        self._get_toplevel()
+
+        res = self._run_git(["lfs", "ls-files", "-l"], check=False)
+        if res.returncode != 0:
+            return
+
+        for line in res.out.splitlines():
+            # Lines read "<oid> <marker> <path>"
+            parts = line.split(None, 2)
+            if len(parts) != 3:
+                continue
+
+            _oid, _marker, relpath = parts
+            pointer = parse_lfs_pointer(self._index_pointer(relpath) or "")
+            if pointer is None:
+                logging.warning("file is not an LFS pointer: %s", relpath)
+                continue
+
+            _oid, size = pointer
+            yield relpath, size, self._last_change_date(relpath), [relpath]
+
+    def _last_change_date(self, relpath):
+        """
+        Return the date of the last commit of the project touching the
+        given repository file, falling back to its modification time
+        when it was never committed.
+        """
+        res = self._run_git(["log", "-1", "--format=%ct", "--", relpath], check=False)
+        if res.returncode == 0 and res.out.strip():
+            return int(res.out.strip())
+
+        filepath = os.path.join(self._get_toplevel(), relpath)
+        if os.path.exists(filepath):
+            return os.path.getmtime(filepath)
+
+        return 0
 
     def push(self, filepath, digest):
         """

@@ -7,6 +7,7 @@ import hashlib
 import os
 import shutil
 import tempfile
+import time
 
 from rift import RiftError
 from rift.annex import Annex, is_pointer
@@ -242,3 +243,21 @@ class GitLFSAnnexTest(RiftTestCase):
         with self.assertRaises(SystemExit) as ctx:
             self.annex.delete(self.source_oid)
         self.assertEqual(errno.ENOTSUP, ctx.exception.code)
+
+    def test_list(self):
+        """Test list method"""
+
+        self.annex.push(self.source)
+
+        before = time.time()
+        self._user_commit_and_push()
+        after = time.time()
+
+        entries = list(self.annex.list())
+        self.assertEqual(1, len(entries))
+
+        filename, size, insertion_time, names = entries[0]
+        self.assertEqual(self.source_relpath, filename)
+        self.assertEqual(len(self.content), size)
+        self.assertTrue(before <= insertion_time <= after)
+        self.assertEqual([self.source_relpath], names)
