@@ -981,7 +981,10 @@ class VM:
         time.sleep(5)  # let 5 seconds for the VM to stop properly
         # wait for the VM to restart or fail after timeout
         if not self.ready():
-            raise RiftError("Failed to restart VM")
+            raise RiftError(
+                f"VM did not become ready within {self.start_timeout} seconds "
+                "after restart"
+            )
 
     def _dl_base_image(self, url, force):
         """
@@ -1170,7 +1173,10 @@ class VM:
             # image.
             if not keep:
                 self.stop()
-            raise RiftError("Failed to start VM with base cloud image")
+            raise RiftError(
+                f"VM did not become ready within {self.start_timeout} seconds "
+                "when booting base cloud image"
+            )
 
         # Copy additional RPM and fill a list with all basenames
         rpm_basenames = []
