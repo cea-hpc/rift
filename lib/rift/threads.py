@@ -39,7 +39,7 @@ import threading
 import time
 import traceback
 
-from rift.test_results import TestCase, TestResults
+from rift.test_results import TestResults
 
 # Python provides standards context managers contextlib.redirect_{stdout,stderr}
 # but they are not thread-safe unfortunately. For redirecting threads
@@ -121,46 +121,29 @@ def redirect_output_threadsafe(output):
 
 class Job:
     """
-    Unit of work to run: a worker function with its context (package,
-    architecture, variant and staging repository). Running the job returns
-    TestResults.
+    Unit of work to run: a target callable with its arguments. Running the job
+    returns TestResults.
     """
 
-    def __init__(self, action, worker, args, pkg, arch, variant, staging=None):
-        self.action = action  # action name (eg. build, validate)
-        self.worker = worker
-        self.args = args  # command line arguments
-        self.pkg = pkg
-        self.arch = arch
-        self.variant = variant
-        self.staging = staging
-
-    @property
-    def name(self):
-        """Job name, ie. {action}-{arch}-{variant}."""
-        return f"{self.action}-{self.arch}-{self.variant}"
+    def __init__(self, name, target, args, case):
+        self.name = name  # name of the job, also used as thread name
+        self.target = target  # callable which returns job TestResults
+        self.args = args  # tuple of arguments for the target
+        self.case = case  # TestCase reported as failed if the target crashes
 
     def run(self):
         """
-        Run the worker with the job context and return its TestResults. If the
-        worker crashes, its traceback is printed on stderr and the crash is
-        reported as a failed test case named after the action.
+        Run the target with the job arguments and return its TestResults. If the
+        target crashes, its traceback is printed on stderr and the crash is
+        reported as a failure of the job case.
         """
         now = time.time()
         try:
-            return self.worker(
-                self.args, self.pkg, self.arch, self.staging, self.variant
-            )
+            return self.target(*self.args)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             traceback.print_exc(file=sys.stderr)
             results = TestResults()
-            results.add_failure(
-                TestCase(
-                    self.action, self.pkg.name, self.variant, self.arch, self.pkg.format
-                ),
-                time.time() - now,
-                err=str(exc),
-            )
+            results.add_failure(self.case, time.time() - now, err=str(exc))
             return results
 
 

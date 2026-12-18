@@ -802,7 +802,12 @@ def _run_pkg_matrix(args, pkg, archs, stagings, worker, action):
             continue
         for variant in pkg.variants:
             jobs.append(
-                Job(action, worker, args, pkg, arch, variant, stagings.get(arch))
+                Job(
+                    f"{action}-{arch}-{variant}",
+                    worker,
+                    (args, pkg, arch, stagings.get(arch), variant),
+                    TestCase(action, pkg.name, variant, arch, pkg.format),
+                )
             )
 
     if not jobs:
