@@ -153,8 +153,8 @@ class DirectoryAnnex(GenericAnnex):
 
     def push(self, filepath, digest):
         """
-        Copy file at `filepath' into this repository and replace the original
-        file by a fake one pointed to it.
+        Copy file at `filepath' into this repository and return the content
+        of the pointer file replacing the original one.
 
         If the same content is already present, do nothing.
         """
@@ -175,7 +175,7 @@ class DirectoryAnnex(GenericAnnex):
                 and filename in metadata.get("filenames", {})
             ):
                 logging.debug("%s is already into annex, skipping it", filename)
-                return
+                return digest
 
         # Update them and write them back
         fileset = metadata.setdefault("filenames", {})
@@ -191,6 +191,8 @@ class DirectoryAnnex(GenericAnnex):
         logging.debug("Importing %s into annex (%s)", filepath, digest)
         shutil.copyfile(filepath, destpath)
         os.chmod(destpath, self.WMODE)
+
+        return digest
 
     def backup(self, filelist, output_file):
         """

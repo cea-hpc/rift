@@ -151,12 +151,12 @@ class Config:
             "required": True,
             "syntax": {
                 "address": {
-                    "required": True,
+                    "required": False,
                 },
                 "type": {
                     "check": "enum",
                     "required": True,
-                    "values": ["directory", "server", "s3"],
+                    "values": ["directory", "server", "s3", "git_lfs"],
                 },
                 "auth": {
                     "check": "enum",
@@ -171,12 +171,12 @@ class Config:
             "required": False,
             "syntax": {
                 "address": {
-                    "required": True,
+                    "required": False,
                 },
                 "type": {
                     "check": "enum",
                     "required": True,
-                    "values": ["directory", "server", "s3"],
+                    "values": ["directory", "server", "s3", "git_lfs"],
                 },
                 "auth": {
                     "check": "enum",

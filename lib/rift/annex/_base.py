@@ -43,6 +43,7 @@ import tempfile
 
 from rift import RiftError
 from rift.annex.directory import DirectoryAnnex
+from rift.annex.git_lfs import GitLFSAnnex
 from rift.annex.s3 import S3Annex
 from rift.annex.server import ServerAnnex
 from rift.annex.utils import get_digest_from_path, hashfile, is_pointer
@@ -91,12 +92,17 @@ class Annex:
         type
         """
         annex_type = annex.get("type")
+        address = annex.get("address")
+        if annex_type != "git_lfs" and address is None:
+            raise RiftError(f"an address is required for the {annex_type} annex")
         if annex_type == "directory":
-            return DirectoryAnnex(config, annex.get("address"))
+            return DirectoryAnnex(config, address)
         if annex_type == "server":
-            return ServerAnnex(config, annex.get("address"), annex.get("auth"))
+            return ServerAnnex(config, address, annex.get("auth"))
         if annex_type == "s3":
-            return S3Annex(config, annex.get("address"))
+            return S3Annex(config, address)
+        if annex_type == "git_lfs":
+            return GitLFSAnnex(config, address)
 
         return None
 
@@ -226,14 +232,14 @@ class Annex:
         # Compute hash
         digest = hashfile(filepath)
 
-        self.staging_annex.push(filepath, digest)
+        pointer = self.staging_annex.push(filepath, digest)
 
         # Verify permission are correct before updating original file
         os.chmod(filepath, self.RMODE)
 
         # Create fake pointer file
         with open(filepath, "w", encoding="utf-8") as fakefile:
-            fakefile.write(digest)
+            fakefile.write(pointer)
 
     def backup(self, packages, output_file=None):
         """

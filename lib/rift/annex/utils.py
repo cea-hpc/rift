@@ -42,10 +42,51 @@ _TEXTCHARS = bytearray([9, 10, 13] + list(range(32, 127)))
 # Suffix of metadata filename
 _INFOSUFFIX = ".info"
 
+# Version line of the Git LFS pointer files
+_LFS_POINTER_VERSION = "version https://git-lfs.github.com/spec/v1"
+
+
+def parse_lfs_pointer(content):
+    """
+    Return the (oid, size) of the given Git LFS pointer file content, or
+    None when it does not look like a valid pointer.
+    """
+    lines = content.splitlines()
+    if not lines or lines[0] != _LFS_POINTER_VERSION:
+        return None
+
+    oid = None
+    size = None
+    for line in lines[1:]:
+        if line.startswith("oid sha256:"):
+            oid = line[len("oid sha256:") :]
+        elif line.startswith("size "):
+            size = line[len("size ") :]
+
+    if oid is None or size is None or len(oid) != 64:
+        return None
+    if not all(byte in string.hexdigits for byte in oid):
+        return None
+
+    try:
+        size = int(size)
+    except ValueError:
+        return None
+
+    return oid, size
+
 
 def get_digest_from_path(path):
-    """Get file id from the givent path"""
-    return open(path, encoding="utf-8").read()
+    """
+    Get file id from the givent path: the digest of a plain pointer
+    file, or the LFS object id of a Git LFS pointer one.
+    """
+    content = open(path, encoding="utf-8").read()
+    pointer = parse_lfs_pointer(content)
+    if pointer is not None:
+        return pointer[0]
+
+    return content
 
 
 def get_info_from_digest(digest):
@@ -79,15 +120,15 @@ def is_binary(filepath, blocksize=65536):
 
 def is_pointer(filepath):
     """
-    Return true if content of file at filepath looks like a valid digest
-    identifier.
+    Return true if content of file at filepath looks like a valid
+    pointer file: a digest identifier or a Git LFS pointer.
     """
     try:
         with open(filepath, encoding="utf-8") as fh:
-            identifier = fh.read()
+            content = fh.read()
             # Remove possible trailing whitespace, newline and carriage return
             # characters.
-            identifier = identifier.rstrip()
+            identifier = content.rstrip()
 
     except UnicodeDecodeError:
         # Binary fileis cannot be decoded with UTF-8
@@ -97,8 +138,8 @@ def is_pointer(filepath):
     if len(identifier) in (32, 64):
         return all(byte in string.hexdigits for byte in identifier)
 
-    # If the identifier is not a valid Rift Annex pointer
-    return False
+    # Check for a Git LFS pointer file.
+    return parse_lfs_pointer(content) is not None
 
 
 def hashfile(filepath, iosize=65536):
