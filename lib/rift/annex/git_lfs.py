@@ -411,9 +411,7 @@ class GitLFSAnnex(GenericAnnex):
                     arcname = os.path.relpath(os.path.abspath(_file), toplevel)
                     annex_file = os.path.join(tmp_dir, os.path.basename(_file))
                     if not self._fetch_pointer(pointer, annex_file):
-                        raise RiftError(
-                            f"failed to fetch {arcname} from git_lfs annex"
-                        )
+                        raise RiftError(f"failed to fetch {arcname} from git_lfs annex")
 
                     tar.add(annex_file, arcname=arcname)
 
