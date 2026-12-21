@@ -1446,7 +1446,7 @@ def action_graph(args, config, staff, modules):
     """Action for 'graph' command."""
     # Build dependency graph with all selected packages and generate graphviz
     # representation of this graph.
-    PackagesDependencyGraph.from_project(config, staff, modules, args.format).draw(
+    PackagesDependencyGraph.from_project(config, staff, modules, args.formats).draw(
         args.with_external, get_packages_in_graph(args, config, staff, modules)
     )
     return 0
