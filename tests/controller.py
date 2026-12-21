@@ -3180,6 +3180,28 @@ class ControllerProjectActionGraphTest(RiftProjectTestCase):
     """
 
     @patch("rift.package.rpm.Mock")
+    @patch("sys.stdout", new_callable=StringIO)
+    def test_action_graph(self, mock_stdout, mock_mock):
+        """Test graph with all packages formats"""
+        self.make_pkg()
+        # mock Mock.read_spec to return spec file content directly read on host
+        mock_mock.return_value.read_spec = read_file
+        self.assertEqual(main(["graph"]), 0)
+        self.assertIn('"rpm:pkg" [ label', mock_stdout.getvalue())
+        self.assertIn('"oci:pkg" [ label', mock_stdout.getvalue())
+
+    @patch("rift.package.rpm.Mock")
+    @patch("sys.stdout", new_callable=StringIO)
+    def test_action_graph_formats(self, mock_stdout, mock_mock):
+        """Test graph with format filter"""
+        self.make_pkg()
+        # mock Mock.read_spec to return spec file content directly read on host
+        mock_mock.return_value.read_spec = read_file
+        self.assertEqual(main(["graph", "--formats", "rpm"]), 0)
+        self.assertIn('"rpm:pkg" [ label', mock_stdout.getvalue())
+        self.assertNotIn('"oci:pkg" [ label', mock_stdout.getvalue())
+
+    @patch("rift.package.rpm.Mock")
     def test_get_packages_in_graph(self, mock_mock):
         """Test get_packages_in_graph()."""
         self.make_pkg(
