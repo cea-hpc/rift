@@ -46,7 +46,7 @@ from rift.annex.directory import DirectoryAnnex
 from rift.annex.git_lfs import GitLFSAnnex
 from rift.annex.s3 import S3Annex
 from rift.annex.server import ServerAnnex
-from rift.annex.utils import get_digest_from_path, hashfile, is_pointer
+from rift.annex.utils import get_digest_from_content, hashfile, is_pointer
 from rift.temp_dir import TempDir
 
 
@@ -129,21 +129,23 @@ class Annex:
 
     def get(self, identifier, destpath):
         """Get a file identified by identifier and copy it at destpath."""
+        # The identifier can be a bare id or the content of a pointer
+        # file: the restore cache is always keyed by the contained digest.
+        digest = get_digest_from_content(identifier)
+
         # 1. See if we can restore from cache
         if self.restore_cache:
             self.make_restore_cache()
-            cached_path = self.get_cached_path(identifier)
+            cached_path = self.get_cached_path(digest)
             if os.path.isfile(cached_path):
-                logging.debug(
-                    "Extract %s to %s using restore cache", identifier, destpath
-                )
+                logging.debug("Extract %s to %s using restore cache", digest, destpath)
                 shutil.copyfile(cached_path, destpath)
                 return
 
         # 2. See if object is in the set_annex
         if self.set_annex.get(identifier, destpath):
             if self.restore_cache:
-                self.copy_to_cache(identifier, destpath)
+                self.copy_to_cache(digest, destpath)
 
             return
 
@@ -151,7 +153,7 @@ class Annex:
 
         if self.staging_annex and self.staging_annex.get(identifier, destpath):
             if self.restore_cache:
-                self.copy_to_cache(identifier, destpath)
+                self.copy_to_cache(digest, destpath)
 
             return
 
@@ -159,7 +161,8 @@ class Annex:
 
     def get_by_path(self, idpath, destpath):
         """Get a file identified by idpath content, and copy it at destpath."""
-        self.get(get_digest_from_path(idpath), destpath)
+        with open(idpath, encoding="utf-8") as fh:
+            self.get(fh.read(), destpath)
 
     def delete(self, identifier):
         """Remove a file from set_annex, whose ID is `identifier'"""

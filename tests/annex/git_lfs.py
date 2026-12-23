@@ -6,7 +6,6 @@ import errno
 import hashlib
 import os
 import shutil
-import tarfile
 import tempfile
 import time
 
@@ -163,6 +162,34 @@ class GitLFSAnnexTest(RiftTestCase):
         with open(self.source, "rb") as fh:
             self.assertEqual(self.content, fh.read())
 
+    def test_restore_unstaged_pointer(self):
+        """Restoring an unstaged pointer fetches the object from the remote"""
+
+        self.annex.push(self.source)
+        self._user_commit_and_push()
+
+        # Fresh clone: the object is only on the remote
+        clone = os.path.join(self.tmpdir, "clone")
+        env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
+        _run_env(env, "git", "clone", "-q", self.origin, clone)
+        os.chdir(clone)
+
+        # Remove the pointer from the index so that it cannot be looked
+        # up in the project: the restore uses the pointer file content
+        cloned_source = os.path.join(clone, self.source_relpath)
+        _run("git", "rm", "-q", "--cached", self.source_relpath)
+
+        config = Config()
+        config.set("set_annex", {"type": "git_lfs"})
+        annex = Annex(config)
+
+        dest = make_temp_filename()
+        annex.get_by_path(cloned_source, dest)
+        with open(dest, "rb") as fh:
+            self.assertEqual(self.content, fh.read())
+        os.remove(dest)
+        os.chdir(self.project)
+
     def test_get(self):
         """Test get method"""
 
@@ -212,6 +239,32 @@ class GitLFSAnnexTest(RiftTestCase):
         finally:
             os.remove(dest)
 
+    def test_get_unavailable_object(self):
+        """Getting an object that cannot be fetched raises a RiftError"""
+
+        self.annex.push(self.source)
+        self._user_commit_and_push()
+
+        clone = os.path.join(self.tmpdir, "clone")
+        env = dict(os.environ, GIT_LFS_SKIP_SMUDGE="1")
+        _run_env(env, "git", "clone", "-q", self.origin, clone)
+
+        # The object is gone from the remote LFS storage
+        shutil.rmtree(os.path.join(self.origin, "lfs"))
+
+        os.chdir(clone)
+        config = Config()
+        config.set("set_annex", {"type": "git_lfs"})
+        annex = Annex(config)
+
+        dest = make_temp_filename()
+        try:
+            with self.assertRaises(RiftError):
+                annex.get(self.source_oid, dest)
+        finally:
+            os.remove(dest)
+            os.chdir(self.project)
+
     def test_get_with_restore_cache(self):
         """Objects are restored once from the annex then read from the cache"""
 
@@ -220,9 +273,10 @@ class GitLFSAnnexTest(RiftTestCase):
         self.config.set("annex_restore_cache", os.path.join(self.tmpdir, "cache"))
         annex = Annex(self.config)
 
-        # The first get fetches the object and fills the restore cache
+        # The first restore fetches the object from the pointer file
+        # content and fills the restore cache, keyed by the oid
         dest = make_temp_filename()
-        annex.get(self.source_oid, dest)
+        annex.get_by_path(self.source, dest)
         cached = os.path.join(self.tmpdir, "cache", self.source_oid)
         self.assertTrue(os.path.isfile(cached))
         with open(cached, "rb") as fh:
@@ -257,36 +311,35 @@ class GitLFSAnnexTest(RiftTestCase):
         entries = list(self.annex.list())
         self.assertEqual(1, len(entries))
 
-        filename, size, insertion_time, names = entries[0]
-        self.assertEqual(self.source_relpath, filename)
+        oid, size, insertion_time, names = entries[0]
+        self.assertEqual(self.source_oid, oid)
         self.assertEqual(len(self.content), size)
-        self.assertTrue(before <= insertion_time <= after)
+        self.assertTrue(int(before) <= insertion_time <= after)
         self.assertEqual([self.source_relpath], names)
 
+    def test_list_git_lfs_failure(self):
+        """list raises a RiftError when git-lfs cannot be run"""
+
+        # Only expose git in PATH, so that git lfs is not found
+        onlygit = os.path.join(self.tmpdir, "onlygit")
+        os.mkdir(onlygit)
+        os.symlink(shutil.which("git"), os.path.join(onlygit, "git"))
+
+        path = os.environ["PATH"]
+        os.environ["PATH"] = onlygit
+        try:
+            with self.assertRaises(RiftError):
+                list(self.annex.list())
+        finally:
+            os.environ["PATH"] = path
+
     def test_backup(self):
-        """Test backup method"""
+        """Backup is not supported and reports it"""
 
-        self.annex.push(self.source)
-        self._user_commit_and_push()
-
-        # Another annexed source, not part of the backup
-        other_content = os.urandom(2048)
-        other = os.path.join(self.project, "pkg", "other.tar.gz")
-        with open(other, "wb") as fh:
-            fh.write(other_content)
-        self.annex.push(other)
-
-        # self.source now holds a pointer file to the annexed content
         output = make_temp_filename()
         try:
-            result = self.annex.set_annex.backup([self.source], output)
-            self.assertEqual(output, result)
-
-            with tarfile.open(output) as backup:
-                names = backup.getnames()
-                self.assertIn(self.source_relpath, names)
-                self.assertNotIn("pkg/other.tar.gz", names)
-                extracted = backup.extractfile(self.source_relpath)
-                self.assertEqual(self.content, extracted.read())
+            with self.assertRaises(SystemExit) as ctx:
+                self.annex.set_annex.backup([self.source], output)
+            self.assertEqual(errno.ENOTSUP, ctx.exception.code)
         finally:
             os.remove(output)

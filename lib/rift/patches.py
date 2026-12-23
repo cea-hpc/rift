@@ -107,6 +107,10 @@ def _validate_patched_file(patched_file, config, modules, staff):
         logging.debug("Ignoring git file: %s", filepath)
         return False
 
+    if filepath == ".gitattributes":
+        logging.debug("Ignoring git attributes file: %s", filepath)
+        return False
+
     if filepath == "project.conf":
         logging.debug("Ignoring project config file: %s", filepath)
         return False

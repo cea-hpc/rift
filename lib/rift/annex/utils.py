@@ -76,17 +76,25 @@ def parse_lfs_pointer(content):
     return oid, size
 
 
-def get_digest_from_path(path):
+def get_digest_from_content(content):
     """
-    Get file id from the givent path: the digest of a plain pointer
-    file, or the LFS object id of a Git LFS pointer one.
+    Get file id from the given content: the digest of a plain pointer
+    content, or the LFS object id of a Git LFS pointer one.
     """
-    content = open(path, encoding="utf-8").read()
     pointer = parse_lfs_pointer(content)
     if pointer is not None:
         return pointer[0]
 
     return content
+
+
+def get_digest_from_path(path):
+    """
+    Get file id from the given path: the digest of a plain pointer
+    file, or the LFS object id of a Git LFS pointer one.
+    """
+    with open(path, encoding="utf-8") as fh:
+        return get_digest_from_content(fh.read())
 
 
 def get_info_from_digest(digest):

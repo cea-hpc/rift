@@ -42,16 +42,11 @@ import os
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
 
 from rift import RiftError
 from rift.annex.generic_annex import GenericAnnex
-from rift.annex.utils import (
-    _LFS_POINTER_VERSION,
-    parse_lfs_pointer,
-    print_annex_tar_progress,
-)
+from rift.annex.utils import _LFS_POINTER_VERSION, parse_lfs_pointer
 from rift.run import run_command
 
 # The smudge filter must run without this variable set, to actually
@@ -157,11 +152,20 @@ class GitLFSAnnex(GenericAnnex):
     def _get_objectsdir(self):
         """Return the local LFS store of the project repository."""
         if self._objectsdir is None:
-            res = self._run_git(["rev-parse", "--git-dir"])
+            res = self._run_git(["rev-parse", "--git-common-dir"])
             gitdir = res.out.strip()
             if not os.path.isabs(gitdir):
                 gitdir = os.path.join(self._get_toplevel(), gitdir)
-            self._objectsdir = os.path.join(gitdir, "lfs", "objects")
+
+            res = self._run_git(["config", "--get", "lfs.storage"], check=False)
+            if res.returncode == 0 and res.out.strip():
+                storage = res.out.strip()
+                if not os.path.isabs(storage):
+                    storage = os.path.join(gitdir, storage)
+            else:
+                storage = os.path.join(gitdir, "lfs")
+
+            self._objectsdir = os.path.join(storage, "objects")
 
         return self._objectsdir
 
@@ -185,15 +189,14 @@ class GitLFSAnnex(GenericAnnex):
         committed and staged files, and rebuilt from the local LFS store
         for the objects just pushed and not committed yet.
         """
-        res = self._run_git(["lfs", "ls-files", "-l"], check=False)
-        if res.returncode == 0:
-            for line in res.out.splitlines():
-                # Lines read "<oid> <marker> <path>"
-                parts = line.split(None, 2)
-                if len(parts) == 3 and parts[0] == oid:
-                    pointer = self._index_pointer(parts[2])
-                    if pointer is not None:
-                        return pointer
+        res = self._run_git(["lfs", "ls-files", "-l"])
+        for line in res.out.splitlines():
+            # Lines read "<oid> <marker> <path>"
+            parts = line.split(None, 2)
+            if len(parts) == 3 and parts[0] == oid:
+                pointer = self._index_pointer(parts[2])
+                if pointer is not None:
+                    return pointer
 
         objectpath = os.path.join(self._get_objectsdir(), oid[:2], oid[2:4], oid)
         if os.path.isfile(objectpath):
@@ -208,8 +211,8 @@ class GitLFSAnnex(GenericAnnex):
     def _fetch_pointer(self, pointer, destpath):
         """
         Run the smudge filter on the given LFS pointer and write the
-        object content at destpath. Return True on success, or False
-        when the object cannot be fetched.
+        object content at destpath. Raise a RiftError when the object
+        cannot be fetched.
         """
         # The smudge filter must run for real: it is the one in charge of
         # downloading the object from the project LFS storage
@@ -254,12 +257,10 @@ class GitLFSAnnex(GenericAnnex):
                 fallback == pointer_bytes
                 and os.path.getsize(content_file) == len(pointer_bytes)
             ):
-                logging.error(
-                    "failed to fetch LFS object for %s: %s",
-                    os.path.basename(destpath),
-                    (proc.stderr or "").strip(),
+                raise RiftError(
+                    f"failed to fetch LFS object for {os.path.basename(destpath)}: "
+                    f"{(proc.stderr or '').strip()}"
                 )
-                return False
 
             shutil.move(content_file, destpath)
         finally:
@@ -302,13 +303,11 @@ class GitLFSAnnex(GenericAnnex):
     def list(self):
         """
         Iterate over the LFS files of the project repository, returning
-        for them: name, size and insertion time.
+        for them: oid, size and insertion time.
         """
         self._get_toplevel()
 
-        res = self._run_git(["lfs", "ls-files", "-l"], check=False)
-        if res.returncode != 0:
-            return
+        res = self._run_git(["lfs", "ls-files", "-l"])
 
         for line in res.out.splitlines():
             # Lines read "<oid> <marker> <path>"
@@ -316,14 +315,14 @@ class GitLFSAnnex(GenericAnnex):
             if len(parts) != 3:
                 continue
 
-            _oid, _marker, relpath = parts
+            oid, _marker, relpath = parts
             pointer = parse_lfs_pointer(self._index_pointer(relpath) or "")
             if pointer is None:
                 logging.warning("file is not an LFS pointer: %s", relpath)
                 continue
 
             _oid, size = pointer
-            yield relpath, size, self._last_change_date(relpath), [relpath]
+            yield oid, size, self._last_change_date(relpath), [relpath]
 
     def _last_change_date(self, relpath):
         """
@@ -385,37 +384,15 @@ class GitLFSAnnex(GenericAnnex):
 
     def backup(self, filelist, output_file):
         """
-        Create a full backup of the given filelist to output_file, with
-        the content of each source file archived under its path in the
-        project repository.
+        Create a full backup of the given filelist to output_file
+
+        Backup is not supported: the objects belong to the Git
+        repository itself, which Git LFS backs up along with the whole
+        history through 'git clone --mirror' and 'git lfs fetch --all'.
         """
-        toplevel = self._get_toplevel()
-
-        # Manage progression
-        total_packages = len(filelist)
-        pkg_nb = 0
-
-        # Fetch the objects next to the archive being built: they can be
-        # large and the system temporary directory may have no room for
-        # them
-        output_dir = os.path.dirname(os.path.abspath(output_file))
-        with tempfile.TemporaryDirectory(dir=output_dir) as tmp_dir:
-            with tarfile.open(output_file, "w:gz") as tar:
-                for _file in filelist:
-                    with open(_file, encoding="utf-8") as fh:
-                        pointer = fh.read()
-
-                    if parse_lfs_pointer(pointer) is None:
-                        raise RiftError(f"not an LFS pointer: {_file}")
-
-                    arcname = os.path.relpath(os.path.abspath(_file), toplevel)
-                    annex_file = os.path.join(tmp_dir, os.path.basename(_file))
-                    if not self._fetch_pointer(pointer, annex_file):
-                        raise RiftError(f"failed to fetch {arcname} from git_lfs annex")
-
-                    tar.add(annex_file, arcname=arcname)
-
-                    print_annex_tar_progress(pkg_nb, total_packages)
-                    pkg_nb += 1
-
-        return output_file
+        logging.error(
+            "Backup not supported for git_lfs annex: back the repository "
+            "up with 'git clone --mirror <url> project.git' then "
+            "'git lfs fetch --all' in the clone instead"
+        )
+        sys.exit(errno.ENOTSUP)
