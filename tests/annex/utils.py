@@ -65,9 +65,7 @@ class AnnexUtilsTest(RiftTestCase):
 
         oid = "c7826f0685f336d58ded06160443b2f2ba1d770ad6efad4808202c6ee8dd7fde"
         pointer = (
-            "version https://git-lfs.github.com/spec/v1\n"
-            f"oid sha256:{oid}\n"
-            "size 4096\n"
+            f"version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize 4096\n"
         )
         self.assertEqual(oid, get_digest_from_content(pointer))
 
