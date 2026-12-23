@@ -364,6 +364,47 @@ class Mock:
             # Clean the chroot to remove rpmlint, kernel-devel, and deps.
             self._exec(["--quiet", "--clean"])
 
+    def chroot(self, repolist, command=None, capture_output=False):
+        """
+        Run a command or an interactive shell in a temporary chroot, then
+        remove the chroot.
+
+        dnf is installed in the chroot first: the build group of the Mock
+        configuration does not include it, and repository commands are the
+        main purpose of these sessions. Local (file://) repositories are bind
+        mounted in the chroot, where their host paths would otherwise not
+        exist, and networking is enabled so that dnf can reach remote
+        repositories. The chroot bootstrap cache is kept, making subsequent
+        calls faster. The repository proxy started by init() remains alive
+        during the whole command or shell session. When capture_output is
+        True, the command output is captured in the returned RunResult
+        instead of being forwarded to Rift streams.
+        """
+        with self.lock():
+            self.init(repolist)
+            try:
+                self._exec(
+                    ["--no-clean", "--no-cleanup-after", "--quiet", "--install", "dnf"]
+                )
+                cmd = self._mock_base() + ["--enable-network"]
+                local_repos = [repo.path for repo in repolist if repo.is_file()]
+                if local_repos:
+                    cmd.append(self._bind_mount_dirs_opt(local_repos))
+                cmd.append("shell")
+                if command:
+                    cmd += ["--", command]
+                logging.debug("Running mock shell: %s", " ".join(cmd))
+                return run_command(
+                    cmd,
+                    capture_output=capture_output,
+                    live_output=not capture_output,
+                    manage_output=capture_output,
+                    cwd="/",
+                )
+            finally:
+                self._exec(["--quiet", "--clean"])
+                self.clean()
+
     def resultrpms(self, pattern="*.rpm", sources=True):
         """
         Iterate over built RPMS matching `pattern' in mock result directory.

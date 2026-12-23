@@ -449,6 +449,19 @@ def make_parser():
         help="keep virtual machine alive in case of boot failure",
     )
 
+    # Mock options
+    subprs = subparsers.add_parser(
+        "mock", help="run a command (or an interactive shell) in a Mock chroot"
+    )
+    subprs.add_argument("-a", "--arch", help="CPU architecture of the chroot")
+    subprs_mock = subprs.add_subparsers(dest="mock_cmd", title="possible commands")
+    subsubprs = subprs_mock.add_parser(
+        "shell", help="interactive shell (no argument) or command in the chroot"
+    )
+    subsubprs.add_argument(
+        "commandline", help="command line arguments", nargs=argparse.REMAINDER
+    )
+
     # query
     subprs = subparsers.add_parser("query", help="Show packages metadata")
     subprs.add_argument(
@@ -925,6 +938,23 @@ def action_vm(args, config):
     elif args.vm_cmd == "build":
         ret = vm_build(config, vm, args)
     return ret
+
+
+def action_mock(args, config):
+    """Action for 'mock' sub-commands."""
+
+    if args.mock_cmd is None:
+        raise RiftError("Mock command must be defined (possible values: shell)")
+
+    arch = args.arch or config.chroot_arch()
+    if arch not in config.get("arch"):
+        raise RiftError(f"Project does not support architecture '{arch}'")
+
+    command = " ".join(args.commandline) or None
+
+    mock = Mock(config, arch, config.get("version"))
+    repos = ProjectArchRepositories(config, arch).for_format("rpm").all
+    return mock.chroot(repos, command).returncode
 
 
 def _build_pkg_variant(args, pkg, arch, staging, variant):
@@ -1792,6 +1822,10 @@ def action(config, args):
     # VM
     if args.command == "vm":
         return action_vm(args, config)
+
+    # MOCK
+    if args.command == "mock":
+        return action_mock(args, config)
 
     # CREATE/IMPORT/REIMPORT
     if args.command in ["create", "import", "reimport"]:

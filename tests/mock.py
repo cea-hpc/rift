@@ -432,3 +432,94 @@ class MockTest(RiftProjectTestCase):
         mock.clean()
         # Check mock called 2 commands: init and install rpmlint/kernel-devel.
         self.assertEqual(mock_run_command.call_count, 2)
+
+    @patch("rift.mock.run_command")
+    def test_chroot(self, mock_run_command):
+        """Test Mock chroot() installs dnf, runs command, then cleans chroot"""
+        mock_run_command.side_effect = [
+            RunResult(0, None, None),  # init
+            RunResult(0, None, None),  # install dnf
+            RunResult(0, "dnf output", None),  # shell command
+            RunResult(0, None, None),  # clean
+        ]
+        mock = Mock(config=self.config, arch="x86_64", proj_vers=1.0)
+        result = mock.chroot([], "dnf -q list installed")
+
+        self.assertEqual(result, RunResult(0, "dnf output", None))
+        self.assertEqual(mock_run_command.call_count, 4)
+        install_call = mock_run_command.call_args_list[1]
+        self.assertEqual(
+            install_call[0][0][4:],
+            ["--no-clean", "--no-cleanup-after", "--quiet", "--install", "dnf"],
+        )
+        shell_call = mock_run_command.call_args_list[2]
+        self.assertEqual(
+            shell_call[0][0][4:],
+            ["--enable-network", "shell", "--", "dnf -q list installed"],
+        )
+        self.assertEqual(
+            shell_call[1],
+            {
+                "capture_output": False,
+                "live_output": True,
+                "manage_output": False,
+                "cwd": "/",
+            },
+        )
+        self.assertEqual(
+            mock_run_command.call_args_list[3][0][0][4:], ["--quiet", "--clean"]
+        )
+
+    @patch("rift.mock.run_command")
+    def test_chroot_interactive(self, mock_run_command):
+        """Test Mock chroot() without command runs interactive shell"""
+        mock_run_command.side_effect = [
+            RunResult(0, None, None),  # init
+            RunResult(0, None, None),  # install dnf
+            RunResult(0, None, None),  # interactive shell
+            RunResult(0, None, None),  # clean
+        ]
+        mock = Mock(config=self.config, arch="x86_64", proj_vers=1.0)
+        mock.chroot([])
+
+        shell_cmd = mock_run_command.call_args_list[2][0][0]
+        self.assertEqual(shell_cmd[4:], ["--enable-network", "shell"])
+
+    @patch("rift.mock.run_command")
+    def test_chroot_binds_local_repos(self, mock_run_command):
+        """Test Mock chroot() bind mounts local repositories in the chroot"""
+        mock_run_command.side_effect = [
+            RunResult(0, None, None),  # init
+            RunResult(0, None, None),  # install dnf
+            RunResult(0, None, None),  # shell command
+            RunResult(0, None, None),  # clean
+        ]
+        mock = Mock(config=self.config, arch="x86_64", proj_vers=1.0)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo_dir = os.path.join(tmp, "x86_64")
+            os.mkdir(repo_dir)
+            mock.chroot([ConsumableRepository(f"file://{repo_dir}")], "dnf list")
+
+        shell_cmd = mock_run_command.call_args_list[2][0][0]
+        bind_opt = "--plugin-option=bind_mount:dirs=" + str([(repo_dir, repo_dir)])
+        self.assertEqual(
+            shell_cmd[4:], ["--enable-network", bind_opt, "shell", "--", "dnf list"]
+        )
+
+    @patch("rift.mock.run_command")
+    def test_chroot_clean_on_interrupt(self, mock_run_command):
+        """Test Mock chroot() cleans chroot when command is interrupted"""
+        mock_run_command.side_effect = [
+            RunResult(0, None, None),  # init
+            RunResult(0, None, None),  # install dnf
+            KeyboardInterrupt,  # shell command interrupted
+            RunResult(0, None, None),  # clean
+        ]
+        mock = Mock(config=self.config, arch="x86_64", proj_vers=1.0)
+        with self.assertRaises(KeyboardInterrupt):
+            mock.chroot([], "dnf -y install foo")
+
+        self.assertEqual(mock_run_command.call_count, 4)
+        self.assertEqual(
+            mock_run_command.call_args_list[3][0][0][4:], ["--quiet", "--clean"]
+        )
