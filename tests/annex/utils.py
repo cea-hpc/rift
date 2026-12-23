@@ -5,6 +5,7 @@
 import os
 
 from rift.annex.utils import (
+    get_digest_from_content,
     get_digest_from_path,
     get_info_from_digest,
     hashfile,
@@ -56,6 +57,17 @@ class AnnexUtilsTest(RiftTestCase):
         file_content = "Red Hat Enterprise Linux release 8.8 (Ootpa)"
         file_path = make_temp_file(file_content)
         self.assertEqual(file_content, get_digest_from_path(file_path.name))
+
+    def test_get_digest_from_content(self):
+        """Test digest extraction from pointer content"""
+
+        self.assertEqual("OCEAN", get_digest_from_content("OCEAN"))
+
+        oid = "c7826f0685f336d58ded06160443b2f2ba1d770ad6efad4808202c6ee8dd7fde"
+        pointer = (
+            f"version https://git-lfs.github.com/spec/v1\noid sha256:{oid}\nsize 4096\n"
+        )
+        self.assertEqual(oid, get_digest_from_content(pointer))
 
     def test_get_info_from_digest(self):
         """

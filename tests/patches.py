@@ -424,6 +424,26 @@ class PatchTest(RiftProjectTestCase):
                 [package.format for package in updated], ["rpm", "oci"]
             )
 
+    def test_gitattributes(self):
+        """Test .gitattributes file is ignored in patch"""
+        patch = make_temp_file(
+            textwrap.dedent("""
+                diff --git a/.gitattributes b/.gitattributes
+                new file mode 100644
+                index 0000000..68344bf
+                --- /dev/null
+                +++ b/.gitattributes
+                @@ -0,0 +1 @@
+                +pkg/src.tar.gz filter=lfs diff=lfs merge=lfs -text
+                """)
+        )
+        with open(patch.name, "r") as f:
+            (updated, removed) = get_packages_from_patch(
+                f, self.config, self.modules, self.staff
+            )
+            self.assertEqual(len(updated), 0)
+            self.assertEqual(len(removed), 0)
+
     def test_invalid_file(self):
         """Test invalid project file is detected in patch"""
         patch = make_temp_file(

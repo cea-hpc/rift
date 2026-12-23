@@ -31,6 +31,9 @@ Requires:       qemu-virtiofsd
 Requires:       rpmlint
 Requires:       rpm-sign
 
+Recommends:     git
+Recommends:     git-lfs
+
 %description
 Rift is a tool to manage RPM packages development effectively during their
 complete lifecycle. It provides commands to perform the following actions:

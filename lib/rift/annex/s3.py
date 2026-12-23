@@ -186,8 +186,8 @@ class S3Annex(GenericAnnex):
 
     def push(self, filepath, digest):
         """
-        Copy file at `filepath' into this annex and replace the original
-        file by a fake one pointed to it.
+        Copy file at `filepath' into this annex and return the content of
+        the pointer file replacing the original one.
 
         If the same content is already present, do nothing.
         """
@@ -239,6 +239,8 @@ class S3Annex(GenericAnnex):
             logging.debug("Importing %s into annex (%s)", filepath, digest)
 
             s3.upload_file(filepath, self.push_s3_bucket, key)
+
+        return digest
 
     def backup(self, filelist, output_file):
         """
