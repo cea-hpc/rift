@@ -2,6 +2,10 @@
 # Copyright (C) 2024 CEA
 #
 
+import os
+import signal
+import tempfile
+import threading
 from io import StringIO
 from unittest.mock import patch
 
@@ -117,3 +121,37 @@ class RunTest(RiftTestCase):
         # here.
         self.assertIsNone(proc.out)
         self.assertIsNone(proc.err)
+
+    def _check_interrupt(self, script, **kwargs):
+        """
+        Interrupt run_command() while it runs the script, and check the script is
+        terminated when the interrupt is propagated.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = os.path.join(tmp, "terminated")
+            # Interrupt only the current process, while the command is running.
+            timer = threading.Timer(
+                0.2,
+                signal.pthread_kill,
+                (threading.main_thread().ident, signal.SIGINT),
+            )
+            timer.start()
+            with self.assertRaises(KeyboardInterrupt):
+                run_command(
+                    ["/bin/sh", "-c", f'{script}; touch "$0"', marker], **kwargs
+                )
+            self.assertTrue(os.path.exists(marker))
+
+    def test_run_command_interrupt(self):
+        """Test run_command() waits for interrupted command with managed output."""
+        # Write more than a pipe can hold after the interrupt, to check the
+        # command is not blocked by its output.
+        self._check_interrupt(
+            "sleep 1; head -c 200000 /dev/zero",
+            live_output=False,
+            capture_output=True,
+        )
+
+    def test_run_command_dont_manage_output_interrupt(self):
+        """Test run_command() waits for interrupted command with unmanaged output."""
+        self._check_interrupt("sleep 1", manage_output=False)
