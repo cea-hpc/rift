@@ -144,11 +144,25 @@ def run_command(
         universal_newlines=True,
         **kwargs,
     ) as process:
-        if manage_output and (capture_output or live_output):
-            # Handle process output
-            buf_out, buf_err = _handle_process_output(
-                process, capture_output, live_output, merge_out_err
-            )
+        try:
+            if manage_output and (capture_output or live_output):
+                # Handle process output
+                buf_out, buf_err = _handle_process_output(
+                    process, capture_output, live_output, merge_out_err
+                )
+            else:
+                process.wait()
+        except KeyboardInterrupt:
+            # The command also receives Ctrl-C. Wait for it to terminate, so
+            # callers can safely clean up after it.
+            #
+            # Use communicate() rather than wait() because the command may still
+            # write to its output pipes while terminating. With wait(), nobody
+            # reads these pipes: once full, the command blocks on write and never
+            # terminates. communicate() reads them until the command terminates, so
+            # it never blocks on a full pipe.
+            process.communicate()
+            raise
 
     # If capture is disabled, just return the command result with the return
     # code and None values for output.
