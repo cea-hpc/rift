@@ -706,6 +706,34 @@ class ActionableArchPackageRPMTest(RiftProjectTestCase):
 
     @patch("rift.package.rpm.time.sleep")
     @patch("rift.package.rpm.VM")
+    def test_test_variant_repos_no_working(self, mock_vm, mock_time_sleep):
+        """Test repositories of the variant are enabled w/o working repository"""
+        mock_vm_obj = mock_vm.return_value
+        mock_vm_obj.running.return_value = False
+        mock_vm_obj.run_test.return_value = RunResult(0, None, None)
+        self.setup_package(variants=["variant1", "variant2"])
+        self.pkg.repos.supplementaries = [
+            ConsumableRepository("http://repo1", name="repo1", variants=["variant1"]),
+            ConsumableRepository("http://repo2", name="repo2", variants=["variant2"]),
+            ConsumableRepository("http://repo3", name="repo3", variants=["variant1"]),
+        ]
+        self.pkg.repos.working = None
+        self.pkg.test(noauto=True)
+        self.assertEqual(
+            mock_vm_obj.cmd.call_args_list[0][0][0].split(),
+            [
+                "yum",
+                "-y",
+                "-d0",
+                "--enablerepo=repo1",
+                "--enablerepo=repo3",
+                "--disablerepo=working",
+                "update",
+            ],
+        )
+
+    @patch("rift.package.rpm.time.sleep")
+    @patch("rift.package.rpm.VM")
     def test_test_noauto(self, mock_vm, mock_time_sleep):
         """Test ActionableArchPackageRPM test noauto"""
         # mock time.sleep() to avoid waiting sleep timeout when VM is stopped

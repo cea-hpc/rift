@@ -286,7 +286,7 @@ class ActionableArchPackageRPM(ActionableArchPackage):
             for repo in self.repos.for_variant(self.variant):
                 repos_args += f"--enablerepo={repo.name} "
         if self.repos.working is None:
-            repos_args = "--disablerepo=working"
+            repos_args += "--disablerepo=working"
         vm.cmd(f"yum -y -d0 {repos_args} update")
 
         banner(
